@@ -103,7 +103,7 @@ if game.PlaceId == LOBBY_PLACE_ID then
     end)
 
 -- ==========================================
--- BAGIAN 2: RAID (AUTO FARM + AUTO RETRY 25s)
+-- BAGIAN 2: RAID (AUTO FARM + RETRY / GO TO WORLD)
 -- ==========================================
 elseif game.PlaceId == RAID_PLACE_ID then
     local LivingFolder = Workspace:WaitForChild("Living")
@@ -116,9 +116,9 @@ elseif game.PlaceId == RAID_PLACE_ID then
         :WaitForChild("RF")
         :WaitForChild("ToolActivated")
 
-    local RetryRaid = ServicesFolder:WaitForChild("RaidService")
-        :WaitForChild("RF")
-        :WaitForChild("Retry")
+    local RaidRF = ServicesFolder:WaitForChild("RaidService"):WaitForChild("RF")
+    local RetryRaid = RaidRF:WaitForChild("Retry")
+    local GoToWorld = RaidRF:WaitForChild("GoToWorld")
 
     local OFFSET_DISTANCE = 10
     local ATTACK_DELAY = 0.2
@@ -187,7 +187,7 @@ elseif game.PlaceId == RAID_PLACE_ID then
         end
     end)
 
-    -- Loop Auto Retry saat Raid selesai & RaidTicket masih ada (jeda 25 detik)
+    -- Loop Auto Retry / GoToWorld saat Raid selesai (jeda 25 detik)
     task.spawn(function()
         while _G_AutoFarm do
             task.wait(1)
@@ -195,12 +195,19 @@ elseif game.PlaceId == RAID_PLACE_ID then
             if hasSeenMob and currentAliveCount == 0 then
                 task.wait(RETRY_WAIT)
 
-                if currentAliveCount == 0 and hasRaidTicket() then
-                    pcall(function()
-                        RetryRaid:InvokeServer()
-                    end)
-                    hasSeenMob = false
-                    task.wait(2)
+                if currentAliveCount == 0 then
+                    if hasRaidTicket() then
+                        pcall(function()
+                            RetryRaid:InvokeServer()
+                        end)
+                        hasSeenMob = false
+                        task.wait(2)
+                    else
+                        pcall(function()
+                            GoToWorld:InvokeServer()
+                        end)
+                        task.wait(10)
+                    end
                 end
             end
         end
@@ -293,17 +300,6 @@ elseif game.PlaceId == RAID_PLACE_ID then
                 if activeTween then
                     activeTween:Cancel()
                     activeTween = nil
-                end
-                myHrp.CFrame = goalCFrame
-            end
-        else
-            if activeTween then
-                activeTween:Cancel()
-                activeTween = nil
-            end
-        end
-    end)
-end             activeTween = nil
                 end
                 myHrp.CFrame = goalCFrame
             end
