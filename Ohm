@@ -66,51 +66,42 @@ if game.PlaceId == LOBBY_PLACE_ID then
         local menu = playerGui:WaitForChild("Menu", 15)
         if not menu then return end
 
+        if not hasRaidTicket() then
+            warn("[AutoRaid] RaidTicket tidak ditemukan di Stash.")
+            return
+        end
+
         local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
         char:WaitForChild("HumanoidRootPart")
+        task.wait(1)
 
-        while _G_AutoFarm do
-            task.wait(1)
+        tweenToPosition(Vector3.new(214, 84, -680))
+        task.wait(0.3)
 
-            if hasRaidTicket() then
-                -- Delay 5 detik setelah tiket terdeteksi sebelum memulai proses raid
-                task.wait(5)
+        local PartyRF = ReplicatedStorage:WaitForChild("Shared")
+            :WaitForChild("Packages")
+            :WaitForChild("Knit")
+            :WaitForChild("Services")
+            :WaitForChild("PartyService")
+            :WaitForChild("RF")
 
-                if not _G_AutoFarm or not hasRaidTicket() then
-                    continue
-                end
+        pcall(function()
+            PartyRF:WaitForChild("CreateParty"):InvokeServer("Tower Of Hell")
+        end)
+        task.wait(0.3)
 
-                tweenToPosition(Vector3.new(214, 84, -680))
-                task.wait(0.3)
+        pcall(function()
+            PartyRF:WaitForChild("SetTier"):InvokeServer(15)
+        end)
+        task.wait(0.3)
 
-                local PartyRF = ReplicatedStorage:WaitForChild("Shared")
-                    :WaitForChild("Packages")
-                    :WaitForChild("Knit")
-                    :WaitForChild("Services")
-                    :WaitForChild("PartyService")
-                    :WaitForChild("RF")
-
-                pcall(function()
-                    PartyRF:WaitForChild("CreateParty"):InvokeServer("Tower Of Hell")
-                end)
-                task.wait(0.3)
-
-                pcall(function()
-                    PartyRF:WaitForChild("SetTier"):InvokeServer(15)
-                end)
-                task.wait(0.3)
-
-                pcall(function()
-                    PartyRF:WaitForChild("Activate"):InvokeServer()
-                end)
-
-                task.wait(10)
-            end
-        end
+        pcall(function()
+            PartyRF:WaitForChild("Activate"):InvokeServer()
+        end)
     end)
 
 -- ==========================================
--- BAGIAN 2: RAID (AUTO FARM + RETRY / GO TO WORLD)
+-- BAGIAN 2: RAID (AUTO FARM + AUTO RETRY)
 -- ==========================================
 elseif game.PlaceId == RAID_PLACE_ID then
     local LivingFolder = Workspace:WaitForChild("Living")
@@ -123,9 +114,9 @@ elseif game.PlaceId == RAID_PLACE_ID then
         :WaitForChild("RF")
         :WaitForChild("ToolActivated")
 
-    local RaidRF = ServicesFolder:WaitForChild("RaidService"):WaitForChild("RF")
-    local RetryRaid = RaidRF:WaitForChild("Retry")
-    local GoToWorld = RaidRF:WaitForChild("GoToWorld")
+    local RetryRaid = ServicesFolder:WaitForChild("RaidService")
+        :WaitForChild("RF")
+        :WaitForChild("Retry")
 
     local OFFSET_DISTANCE = 10
     local ATTACK_DELAY = 0.2
@@ -160,146 +151,7 @@ elseif game.PlaceId == RAID_PLACE_ID then
                 local hum = mob:FindFirstChildOfClass("Humanoid")
                 local hrp = mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
 
-                if hum and hrp and hum.Health > 0 then
-                    aliveCount += 1
-
-                    local size = math.floor(mob:GetExtentsSize().Magnitude + 0.5)
-                    local dist = (myPos - hrp.Position).Magnitude
-
-                    if size > maxSize or (size == maxSize and dist < closestDist) then
-                        maxSize = size
-                        closestDist = dist
-                        bestTarget = hrp
-                    end
-                end
-            end
-        end
-
-        return bestTarget, aliveCount
-    end
-
-    -- Loop Auto Attack (0.2s)
-    task.spawn(function()
-        while _G_AutoFarm do
-            local char = LocalPlayer.Character
-            local myHum = char and char:FindFirstChildOfClass("Humanoid")
-
-            if myHum and myHum.Health > 0 and isValidMob(lockedTarget) then
-                pcall(function()
-                    ToolActivated:InvokeServer("Weapon", nil)
-                end)
-            end
-
-            task.wait(ATTACK_DELAY)
-        end
-    end)
-
-    -- Loop Auto Retry / GoToWorld saat Raid selesai (jeda 25 detik)
-    task.spawn(function()
-        while _G_AutoFarm do
-            task.wait(1)
-
-            if hasSeenMob and currentAliveCount == 0 then
-                task.wait(RETRY_WAIT)
-
-                if currentAliveCount == 0 then
-                    if hasRaidTicket() then
-                        pcall(function()
-                            RetryRaid:InvokeServer()
-                        end)
-                        hasSeenMob = false
-                        task.wait(2)
-                    else
-                        pcall(function()
-                            GoToWorld:InvokeServer()
-                        end)
-                        task.wait(10)
-                    end
-                end
-            end
-        end
-    end)
-
-    -- Noclip
-    local noclipConn
-    noclipConn = RunService.Stepped:Connect(function()
-        if not _G_AutoFarm then
-            noclipConn:Disconnect()
-            return
-        end
-
-        local char = LocalPlayer.Character
-        if char then
-            for _, part in ipairs(char:GetDescendants()) do
-                if part:IsA("BasePart") and part.CanCollide then
-                    part.CanCollide = false
-                end
-            end
-        end
-    end)
-
-    -- Loop Pergerakan & Targeting
-    local farmConn
-    farmConn = RunService.Heartbeat:Connect(function()
-        if not _G_AutoFarm then
-            if activeTween then
-                activeTween:Cancel()
-            end
-            farmConn:Disconnect()
-            return
-        end
-
-        local char = LocalPlayer.Character
-        local myHrp = char and char:FindFirstChild("HumanoidRootPart")
-        local myHum = char and char:FindFirstChildOfClass("Humanoid")
-
-        if not (myHrp and myHum and myHum.Health > 0) then
-            lockedTarget = nil
-            return
-        end
-
-        local biggestMob, aliveCount = scanMobs(myHrp.Position)
-        currentAliveCount = aliveCount
-
-        if aliveCount > 0 then
-            hasSeenMob = true
-        end
-
-        if not isValidMob(lockedTarget) then
-            lockedTarget = biggestMob
-        elseif biggestMob and lockedTarget ~= biggestMob then
-            local currentSize = math.floor(lockedTarget.Parent:GetExtentsSize().Magnitude + 0.5)
-            local newSize = math.floor(biggestMob.Parent:GetExtentsSize().Magnitude + 0.5)
-            if newSize > currentSize + 3 then
-                lockedTarget = biggestMob
-            end
-        end
-
-        if lockedTarget then
-            local targetPos = lockedTarget.Position
-            local goalCFrame
-
-            if aliveCount == 1 then
-                local behindPos = (lockedTarget.CFrame * CFrame.new(0, 0, OFFSET_DISTANCE)).Position
-                goalCFrame = CFrame.lookAt(behindPos, targetPos)
-            else
-                local abovePos = targetPos + Vector3.new(0, OFFSET_DISTANCE, 0)
-                goalCFrame = CFrame.lookAt(abovePos, targetPos, Vector3.new(0, 0, -1))
-            end
-
-            local distance = (myHrp.Position - goalCFrame.Position).Magnitude
-
-            myHrp.AssemblyLinearVelocity = Vector3.zero
-            myHrp.AssemblyAngularVelocity = Vector3.zero
-
-            if distance > 2 then
-                local duration = distance / TWEEN_SPEED
-                if activeTween then
-                    activeTween:Cancel()
-                end
-                activeTween = TweenService:Create(
-                    myHrp,
-                    TweenInfo.new(duration, Enum.EasingStyle.Linear),
+                if ion, Enum.EasingStyle.Linear),
                     { CFrame = goalCFrame }
                 )
                 activeTween:Play()
