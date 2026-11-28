@@ -1,0 +1,320 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local LOBBY_PLACE_ID = 74414241680540
+local RAID_PLACE_ID = 84980181568016
+
+local TWEEN_SPEED = 80
+local _G_AutoFarm = true
+
+-- Helper: Mengecek apakah RaidTicket masih ada di Stash
+local function hasRaidTicket()
+    local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+    local menu = playerGui and playerGui:FindFirstChild("Menu")
+    local stashBg = menu
+        and menu:FindFirstChild("Frame")
+        and menu.Frame:FindFirstChild("Frame")
+        and menu.Frame.Frame:FindFirstChild("Menus")
+        and menu.Frame.Frame.Menus:FindFirstChild("Stash")
+        and menu.Frame.Frame.Menus.Stash:FindFirstChild("Background")
+
+    return (stashBg and stashBg:FindFirstChild("RaidTicket")) ~= nil
+end
+
+-- Helper: Tween karakter dengan Noclip sementara
+local function tweenToPosition(targetPos)
+    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+
+    local noclip = RunService.Stepped:Connect(function()
+        if char then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+
+    local distance = (hrp.Position - targetPos).Magnitude
+    local duration = distance / TWEEN_SPEED
+
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+
+    local tween = TweenService:Create(
+        hrp,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        { CFrame = CFrame.new(targetPos) }
+    )
+    tween:Play()
+    tween.Completed:Wait()
+
+    noclip:Disconnect()
+end
+
+-- ==========================================
+-- BAGIAN 1: LOBBY (AUTO START RAID)
+-- ==========================================
+if game.PlaceId == LOBBY_PLACE_ID then
+    task.spawn(function()
+        local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+        local menu = playerGui:WaitForChild("Menu", 15)
+        if not menu then return end
+
+        local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+        char:WaitForChild("HumanoidRootPart")
+
+        while _G_AutoFarm do
+            task.wait(1)
+
+            if hasRaidTicket() then
+                -- Delay 5 detik setelah tiket terdeteksi sebelum memulai proses raid
+                task.wait(5)
+
+                if not _G_AutoFarm or not hasRaidTicket() then
+                    continue
+                end
+
+                tweenToPosition(Vector3.new(214, 84, -680))
+                task.wait(0.3)
+
+                local PartyRF = ReplicatedStorage:WaitForChild("Shared")
+                    :WaitForChild("Packages")
+                    :WaitForChild("Knit")
+                    :WaitForChild("Services")
+                    :WaitForChild("PartyService")
+                    :WaitForChild("RF")
+
+                pcall(function()
+                    PartyRF:WaitForChild("CreateParty"):InvokeServer("Tower Of Hell")
+                end)
+                task.wait(0.3)
+
+                pcall(function()
+                    PartyRF:WaitForChild("SetTier"):InvokeServer(15)
+                end)
+                task.wait(0.3)
+
+                pcall(function()
+                    PartyRF:WaitForChild("Activate"):InvokeServer()
+                end)
+
+                task.wait(10)
+            end
+        end
+    end)
+
+-- ==========================================
+-- BAGIAN 2: RAID (AUTO FARM + RETRY / GO TO WORLD)
+-- ==========================================
+elseif game.PlaceId == RAID_PLACE_ID then
+    local LivingFolder = Workspace:WaitForChild("Living")
+    local ServicesFolder = ReplicatedStorage:WaitForChild("Shared")
+        :WaitForChild("Packages")
+        :WaitForChild("Knit")
+        :WaitForChild("Services")
+
+    local ToolActivated = ServicesFolder:WaitForChild("ToolService")
+        :WaitForChild("RF")
+        :WaitForChild("ToolActivated")
+
+    local RaidRF = ServicesFolder:WaitForChild("RaidService"):WaitForChild("RF")
+    local RetryRaid = RaidRF:WaitForChild("Retry")
+    local GoToWorld = RaidRF:WaitForChild("GoToWorld")
+
+    local OFFSET_DISTANCE = 10
+    local ATTACK_DELAY = 0.2
+    local RETRY_WAIT = 25
+
+    local activeTween = nil
+    local lockedTarget = nil
+    local currentAliveCount = 0
+    local hasSeenMob = false
+
+    local function isPlayerCharacter(model)
+        return Players:GetPlayerFromCharacter(model) ~= nil
+    end
+
+    local function isValidMob(hrp)
+        if not hrp or not hrp.Parent then
+            return false
+        end
+        local model = hrp.Parent
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        return hum ~= nil and hum.Health > 0
+    end
+
+    local function scanMobs(myPos)
+        local bestTarget = nil
+        local maxSize = -1
+        local closestDist = math.huge
+        local aliveCount = 0
+
+        for _, mob in ipairs(LivingFolder:GetChildren()) do
+            if mob:IsA("Model") and not isPlayerCharacter(mob) then
+                local hum = mob:FindFirstChildOfClass("Humanoid")
+                local hrp = mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
+
+                if hum and hrp and hum.Health > 0 then
+                    aliveCount += 1
+
+                    local size = math.floor(mob:GetExtentsSize().Magnitude + 0.5)
+                    local dist = (myPos - hrp.Position).Magnitude
+
+                    if size > maxSize or (size == maxSize and dist < closestDist) then
+                        maxSize = size
+                        closestDist = dist
+                        bestTarget = hrp
+                    end
+                end
+            end
+        end
+
+        return bestTarget, aliveCount
+    end
+
+    -- Loop Auto Attack (0.2s)
+    task.spawn(function()
+        while _G_AutoFarm do
+            local char = LocalPlayer.Character
+            local myHum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if myHum and myHum.Health > 0 and isValidMob(lockedTarget) then
+                pcall(function()
+                    ToolActivated:InvokeServer("Weapon", nil)
+                end)
+            end
+
+            task.wait(ATTACK_DELAY)
+        end
+    end)
+
+    -- Loop Auto Retry / GoToWorld saat Raid selesai (jeda 25 detik)
+    task.spawn(function()
+        while _G_AutoFarm do
+            task.wait(1)
+
+            if hasSeenMob and currentAliveCount == 0 then
+                task.wait(RETRY_WAIT)
+
+                if currentAliveCount == 0 then
+                    if hasRaidTicket() then
+                        pcall(function()
+                            RetryRaid:InvokeServer()
+                        end)
+                        hasSeenMob = false
+                        task.wait(2)
+                    else
+                        pcall(function()
+                            GoToWorld:InvokeServer()
+                        end)
+                        task.wait(10)
+                    end
+                end
+            end
+        end
+    end)
+
+    -- Noclip
+    local noclipConn
+    noclipConn = RunService.Stepped:Connect(function()
+        if not _G_AutoFarm then
+            noclipConn:Disconnect()
+            return
+        end
+
+        local char = LocalPlayer.Character
+        if char then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+
+    -- Loop Pergerakan & Targeting
+    local farmConn
+    farmConn = RunService.Heartbeat:Connect(function()
+        if not _G_AutoFarm then
+            if activeTween then
+                activeTween:Cancel()
+            end
+            farmConn:Disconnect()
+            return
+        end
+
+        local char = LocalPlayer.Character
+        local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+        local myHum = char and char:FindFirstChildOfClass("Humanoid")
+
+        if not (myHrp and myHum and myHum.Health > 0) then
+            lockedTarget = nil
+            return
+        end
+
+        local biggestMob, aliveCount = scanMobs(myHrp.Position)
+        currentAliveCount = aliveCount
+
+        if aliveCount > 0 then
+            hasSeenMob = true
+        end
+
+        if not isValidMob(lockedTarget) then
+            lockedTarget = biggestMob
+        elseif biggestMob and lockedTarget ~= biggestMob then
+            local currentSize = math.floor(lockedTarget.Parent:GetExtentsSize().Magnitude + 0.5)
+            local newSize = math.floor(biggestMob.Parent:GetExtentsSize().Magnitude + 0.5)
+            if newSize > currentSize + 3 then
+                lockedTarget = biggestMob
+            end
+        end
+
+        if lockedTarget then
+            local targetPos = lockedTarget.Position
+            local goalCFrame
+
+            if aliveCount == 1 then
+                local behindPos = (lockedTarget.CFrame * CFrame.new(0, 0, OFFSET_DISTANCE)).Position
+                goalCFrame = CFrame.lookAt(behindPos, targetPos)
+            else
+                local abovePos = targetPos + Vector3.new(0, OFFSET_DISTANCE, 0)
+                goalCFrame = CFrame.lookAt(abovePos, targetPos, Vector3.new(0, 0, -1))
+            end
+
+            local distance = (myHrp.Position - goalCFrame.Position).Magnitude
+
+            myHrp.AssemblyLinearVelocity = Vector3.zero
+            myHrp.AssemblyAngularVelocity = Vector3.zero
+
+            if distance > 2 then
+                local duration = distance / TWEEN_SPEED
+                if activeTween then
+                    activeTween:Cancel()
+                end
+                activeTween = TweenService:Create(
+                    myHrp,
+                    TweenInfo.new(duration, Enum.EasingStyle.Linear),
+                    { CFrame = goalCFrame }
+                )
+                activeTween:Play()
+            else
+                if activeTween then
+                    activeTween:Cancel()
+                    activeTween = nil
+                end
+                myHrp.CFrame = goalCFrame
+            end
+        else
+            if activeTween then
+                activeTween:Cancel()
+                activeTween = nil
+            end
+        end
+    end)
+end
