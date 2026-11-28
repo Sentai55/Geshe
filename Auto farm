@@ -73,6 +73,13 @@ if game.PlaceId == LOBBY_PLACE_ID then
             task.wait(1)
 
             if hasRaidTicket() then
+                -- Delay 5 detik setelah tiket terdeteksi sebelum memulai proses raid
+                task.wait(5)
+
+                if not _G_AutoFarm or not hasRaidTicket() then
+                    continue
+                end
+
                 tweenToPosition(Vector3.new(214, 84, -680))
                 task.wait(0.3)
 
